@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>メンガースポンジ IFS 3D等角投影 フラクタル</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>body { background: #050505; } canvas { display: block; }</style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4 text-white">
+  <h1 class="text-2xl font-bold text-emerald-300 mb-1">メンガースポンジ IFS 3D等角投影 フラクタル</h1>
+  <p class="text-gray-400 text-sm mb-3">再帰的メンガースポンジを等角投影で描画</p>
+
+  <canvas id="canvas" width="600" height="600"
+    class="rounded-xl border border-emerald-900 shadow-xl"
+    role="img" aria-label="メンガースポンジ Canvas"></canvas>
+
+  <div id="info" class="mt-2 text-sm text-emerald-400 font-mono h-5"></div>
+
+  <div class="mt-3 flex flex-wrap gap-5 justify-center items-end" role="group" aria-label="フラクタル設定">
+    <label class="flex flex-col items-center gap-1 text-sm text-emerald-200">
+      レベル (0-3)
+      <input id="levelSlider" type="range" min="0" max="3" value="2" step="1"
+        class="w-32 accent-emerald-400" aria-label="レベルスライダー">
+      <span id="levelVal" class="font-mono text-emerald-400">2</span>
+    </label>
+    <div class="flex flex-col items-center gap-1 text-sm text-emerald-200">
+      <span>自動回転</span>
+      <button id="rotBtn"
+        class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 font-semibold transition"
+        aria-pressed="true">ON</button>
+    </div>
+    <div class="flex flex-col items-center gap-1 text-sm text-emerald-200">
+      <span>手動回転 (←→)</span>
+      <div class="flex gap-2">
+        <button onclick="rotY -= 0.1; build();"
+          class="px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded transition" aria-label="左回転">◀</button>
+        <button onclick="rotY += 0.1; build();"
+          class="px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded transition" aria-label="右回転">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const CX = W/2, CY = H/2;
+
+    let level = 2, autoRotate = true, rotY = Math.PI/6, rotX = Math.PI/5;
+    let cubes = [];
+    let animId;
+
+    window.rotY = rotY;
+
+    // Generate Menger sponge cubes recursively
+    function isMenger(x, y, z, lvl) {
+      // At each level, exclude center cross pattern in each face
+      while (lvl > 0) {
+        const rx = ((x % 3) + 3) % 3;
+        const ry = ((y % 3) + 3) % 3;
+        const rz = ((z % 3) + 3) % 3;
+        const cenX = rx === 1, cenY = ry === 1, cenZ = rz === 1;
+        // Remove if 2 or more coordinates are "center"
+        const cnt = (cenX?1:0) + (cenY?1:0) + (cenZ?1:0);
+        if (cnt >= 2) return false;
+        x = Math.floor(x / 3); y = Math.floor(y / 3); z = Math.floor(z / 3);
+        lvl--;
+      }
+      return true;
+    }
+
+    function buildCubes() {
+      cubes = [];
+      const dim = Math.pow(3, level);
+      let count = 0;
+      if (level === 0) {
+        cubes.push([0, 0, 0]);
+        document.getElementById('info').textContent = `ブロック数: 1`;
+        return;
+      }
+      for (let x = 0; x < dim; x++) {
+        for (let y = 0; y < dim; y++) {
+          for (let z = 0; z < dim; z++) {
+            if (isMenger(x, y, z, level)) {
+              cubes.push([x, y, z]);
+              count++;
+            }
+          }
+        }
+      }
+      document.getElementById('info').textContent = `ブロック数: ${count.toLocaleString()}`;
+    }
+
+    // Isometric projection
+    function project(x, y, z, ry, rx, dim) {
+      const s = 220 / dim;
+      // Center
+      const cx = x - dim/2 + 0.5, cy = y - dim/2 + 0.5, cz = z - dim/2 + 0.5;
+      // Rotate around Y
+      const cosY = Math.cos(ry), sinY = Math.sin(ry);
+      const rx2 = cx*cosY + cz*sinY, ry2 = cy, rz2 = -cx*sinY + cz*cosY;
+      // Rotate around X
+      const cosX = Math.cos(rx), sinX = Math.sin(rx);
+      const rx3 = rx2, ry3 = ry2*cosX - rz2*sinX, rz3 = ry2*sinX + rz2*cosX;
+      // Project
+      const px = rx3 * s + CX;
+      const py = -ry3 * s + CY;
+      return [px, py, rz3];
+    }
+
+    function drawCube(x, y, z, s) {
+      // 8 corners of unit cube
+      const corners = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
+      const dim = Math.max(1, Math.pow(3, level));
+      const projected = corners.map(([dx,dy,dz]) => project(x+dx, y+dy, z+dz, rotY, rotX, dim));
+
+      // Faces: top, right, left
+      const faces = [
+        { verts: [4,5,6,7], color: '#2d6a4f', light: 1.0 },   // top
+        { verts: [1,2,6,5], color: '#1a4d3a', light: 0.7 },   // right
+        { verts: [0,3,7,4], color: '#0d3d2d', light: 0.5 },   // left
+      ];
+
+      for (const face of faces) {
+        const pts = face.verts.map(i => projected[i]);
+        // Backface culling: check if visible
+        const [p0, p1, p2] = pts;
+        const cross = (p1[0]-p0[0])*(p2[1]-p0[1]) - (p1[1]-p0[1])*(p2[0]-p0[0]);
+        // We skip backface culling for simplicity (sort by depth instead)
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = face.color;
+        ctx.fill();
+        ctx.strokeStyle = '#052015';
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+      }
+
+      return projected.reduce((sum, p) => sum + p[2], 0) / 8;
+    }
+
+    function build() {
+      rotY = window.rotY || rotY;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#050505'; ctx.fillRect(0, 0, W, H);
+
+      const dim = Math.max(1, Math.pow(3, level));
+      const s = 220 / dim;
+
+      // Sort cubes by depth (painter's algorithm)
+      const withDepth = cubes.map(([x,y,z]) => {
+        const [px, py, depth] = project(x+0.5, y+0.5, z+0.5, rotY, rotX, dim);
+        return { x, y, z, depth };
+      });
+      withDepth.sort((a, b) => a.depth - b.depth);
+
+      for (const { x, y, z } of withDepth) {
+        drawCube(x, y, z, s);
+      }
+    }
+
+    function animate() {
+      if (autoRotate) { window.rotY = (window.rotY || 0) + 0.008; rotY = window.rotY; build(); }
+      animId = requestAnimationFrame(animate);
+    }
+
+    // Controls
+    document.getElementById('levelSlider').addEventListener('input', e => {
+      level = parseInt(e.target.value);
+      document.getElementById('levelVal').textContent = level;
+      buildCubes();
+      build();
+    });
+
+    const rotBtn = document.getElementById('rotBtn');
+    rotBtn.addEventListener('click', () => {
+      autoRotate = !autoRotate;
+      rotBtn.textContent = autoRotate ? 'ON' : 'OFF';
+      rotBtn.setAttribute('aria-pressed', autoRotate);
+      rotBtn.classList.toggle('bg-emerald-700', autoRotate);
+      rotBtn.classList.toggle('bg-slate-700', !autoRotate);
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft')  { window.rotY -= 0.1; rotY = window.rotY; build(); }
+      if (e.key === 'ArrowRight') { window.rotY += 0.1; rotY = window.rotY; build(); }
+      if (e.key === 'ArrowUp')    { rotX -= 0.1; build(); }
+      if (e.key === 'ArrowDown')  { rotX += 0.1; build(); }
+      if (e.code === 'Space')     { rotBtn.click(); }
+    });
+
+    window.rotY = rotY;
+    buildCubes();
+    animate();
+  })();
+  </script>
+</body>
+</html>
